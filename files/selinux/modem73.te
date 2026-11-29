@@ -1,0 +1,148 @@
+policy_module(modem73, 1.1.1)
+
+########################################
+#
+# HF modem domain.
+#
+# The decoder reads untrusted audio. This domain keeps that process
+# on the sound card, the PTT devices, the modem73 config directory,
+# and high TCP ports. KISS, the control port, rigctld, and a hamlib
+# network rig use those ports. SSH, DNS, HTTP, and UDP are not granted.
+# node_t covers every address, so localhost is the wrapper's job.
+# No execmem, execstack, or execheap. A neverallow below keeps it that
+# way. execmod on textrel_shlib_t comes from the base policy.
+#
+
+type modem73_t;
+type modem73_exec_t;
+type modem73_config_t;
+userdom_user_application_domain(modem73_t, modem73_exec_t)
+userdom_user_home_content(modem73_config_t)
+
+gen_require(`
+	type unconfined_t, user_t, staff_t, sysadm_t;
+	role unconfined_r, user_r, staff_r, sysadm_r;
+	type user_tmp_t;
+	type device_t, gpio_device_t;
+')
+
+# Enter the domain from a desktop session. nnp_transition is required
+# because graphical launches set NO_NEW_PRIVS.
+define(`modem73_entry_from',`
+	role $2 types modem73_t;
+	domtrans_pattern($1, modem73_exec_t, modem73_t)
+	allow $1 modem73_t:process2 { nnp_transition nosuid_transition };
+	allow modem73_t $1:process { siginh rlimitinh noatsecure };
+')
+modem73_entry_from(unconfined_t, unconfined_r)
+modem73_entry_from(user_t, user_r)
+modem73_entry_from(staff_t, staff_r)
+modem73_entry_from(sysadm_t, sysadm_r)
+
+allow modem73_t self:process2 { nnp_transition nosuid_transition };
+allow modem73_t self:process { setsched setrlimit };
+allow modem73_t self:capability sys_nice;
+allow modem73_t self:fifo_file rw_fifo_file_perms;
+allow modem73_t self:unix_stream_socket { create_stream_socket_perms connectto };
+allow modem73_t self:unix_dgram_socket { create_socket_perms sendto };
+
+# High TCP ports only. name_bind covers the listen port and the
+# ephemeral source port of an outbound connection. name_connect is
+# unreserved_port_t, which is where 8001, 8073, and rigctld's 4532 sit.
+allow modem73_t self:tcp_socket create_stream_socket_perms;
+corenet_tcp_bind_generic_node(modem73_t)
+corenet_tcp_bind_unreserved_ports(modem73_t)
+corenet_tcp_bind_all_ephemeral_ports(modem73_t)
+corenet_tcp_connect_unreserved_ports(modem73_t)
+corenet_tcp_sendrecv_generic_if(modem73_t)
+corenet_tcp_sendrecv_generic_node(modem73_t)
+corenet_tcp_sendrecv_generic_port(modem73_t)
+
+# Route lookup only. nlmsg_write is not granted.
+allow modem73_t self:netlink_route_socket r_netlink_socket_perms;
+
+kernel_read_system_state(modem73_t)
+kernel_read_kernel_sysctls(modem73_t)
+kernel_read_network_state(modem73_t)
+
+dev_read_rand(modem73_t)
+dev_read_urand(modem73_t)
+dev_list_all_dev_nodes(modem73_t)
+dev_read_sysfs(modem73_t)
+dev_read_sound(modem73_t)
+dev_write_sound(modem73_t)
+# hidraw is usb_device_t, and so is the rest of /dev/bus/usb.
+# The udev uaccess tag still decides which nodes the user can open.
+dev_rw_generic_usb_dev(modem73_t)
+rw_chr_files_pattern(modem73_t, device_t, gpio_device_t)
+
+# ttyUSB is usbtty_device_t. ttyACM, which an AIOC usually is, is
+# tty_device_t along with the other tty nodes that share that type.
+term_use_usb_ttys(modem73_t)
+term_use_unallocated_ttys(modem73_t)
+term_use_controlling_term(modem73_t)
+
+files_read_etc_files(modem73_t)
+files_read_usr_files(modem73_t)
+files_search_pids(modem73_t)
+miscfiles_read_localization(modem73_t)
+auth_use_nsswitch(modem73_t)
+
+fs_getattr_all_fs(modem73_t)
+fs_rw_tmpfs_files(modem73_t)
+fs_map_tmpfs_files(modem73_t)
+
+userdom_use_inherited_user_ptys(modem73_t)
+userdom_use_inherited_user_terminals(modem73_t)
+userdom_search_user_home_dirs(modem73_t)
+# PipeWire's socket is user_tmp_t. libpulse opens
+# $XDG_RUNTIME_DIR/pulse read-only, and that open requires directory
+# read, so names in the session runtime directory can be listed. Files
+# there stay unreadable. The same type covers the other session sockets.
+allow modem73_t user_tmp_t:dir { search_dir_perms read };
+allow modem73_t user_tmp_t:sock_file write_sock_file_perms;
+userdom_connectto_stream(modem73_t)
+
+optional_policy(`
+	gen_require(`
+		type config_home_t;
+	')
+
+	# Traverse ~/.config and create only the modem73 directory. Another
+	# name stays config_home_t, and this domain cannot create or read
+	# that type. An existing directory needs restorecon before it is
+	# modem73_config_t.
+	allow modem73_t config_home_t:dir add_entry_dir_perms;
+	type_transition modem73_t config_home_t:dir modem73_config_t "modem73";
+	type_transition modem73_t modem73_config_t:dir modem73_config_t;
+	type_transition modem73_t modem73_config_t:file modem73_config_t;
+	type_transition modem73_t modem73_config_t:lnk_file modem73_config_t;
+	manage_dirs_pattern(modem73_t, modem73_config_t, modem73_config_t)
+	manage_files_pattern(modem73_t, modem73_config_t, modem73_config_t)
+	manage_lnk_files_pattern(modem73_t, modem73_config_t, modem73_config_t)
+	allow modem73_t modem73_config_t:file map;
+')
+
+optional_policy(`
+	alsa_read_rw_config(modem73_t)
+	alsa_read_home_files(modem73_t)
+')
+
+optional_policy(`
+	udev_read_db(modem73_t)
+')
+
+optional_policy(`
+	pulseaudio_stream_connect(modem73_t)
+	# stream_connect can search ~/.config/pulse and reach its socket.
+	# libpulse also opens that directory read-only, which needs dir
+	# read, and reads the cookie file. On EACCES, pa_make_secure_dir
+	# calls rmdir. The sandbox does not allow rmdir, so the modem is
+	# killed. Read-only is enough: the directory is already mode 0700.
+	allow modem73_t pulseaudio_home_t:dir list_dir_perms;
+	pulseaudio_read_home_files(modem73_t)
+')
+
+# W^X for anonymous memory and the stack. execmod of textrel_shlib_t
+# is granted to every domain by the base policy and is not restated here.
+neverallow modem73_t self:process { execmem execstack execheap };

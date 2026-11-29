@@ -1,0 +1,19 @@
+--- a/packaging/Makefile.pkg	2026-11-29 13:49:57.809513377 +0100
++++ b/packaging/Makefile.pkg	2026-11-29 13:49:57.795471477 +0100
+@@ -68,8 +68,15 @@
+ 	rm -f $(TARGET) $(OBJS)
+ 
+ install: $(TARGET)
++	install -d $(DESTDIR)$(PREFIX)/libexec/modem73
++	install -m 755 $(TARGET) $(DESTDIR)$(PREFIX)/libexec/modem73/modem73
+ 	install -d $(DESTDIR)$(PREFIX)/bin
+-	install -m 755 $(TARGET) $(DESTDIR)$(PREFIX)/bin/
++	ln -sfn ../libexec/modem73/modem73 $(DESTDIR)$(PREFIX)/bin/modem73
++	if [ -f selinux/modem73.te ] && [ -f selinux/modem73.fc ]; then \
++		install -d $(DESTDIR)$(PREFIX)/share/modem73/selinux; \
++		install -m 644 selinux/modem73.te selinux/modem73.fc \
++			$(DESTDIR)$(PREFIX)/share/modem73/selinux/; \
++	fi
+ ifneq ($(HIDAPI_LIBS),)
+ 	@if [ -f misc/50-cm108-ptt.rules ]; then \
+ 		install -d $(DESTDIR)$(PREFIX)/lib/udev/rules.d; \

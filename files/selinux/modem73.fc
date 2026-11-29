@@ -1,0 +1,2 @@
+/usr/libexec/modem73/modem73	--	gen_context(system_u:object_r:modem73_exec_t,s0)
+HOME_DIR/\.config/modem73(/.*)?	gen_context(system_u:object_r:modem73_config_t,s0)
